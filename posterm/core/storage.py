@@ -72,7 +72,7 @@ def load_collections(workspace: Path) -> tuple[list[Collection], list[LoadError]
 
 
 def save_collection(collection: Collection, workspace: Path) -> Path:
-    path = collection.path or workspace / "collections" / f"{_slug(collection.name)}.yaml"
+    path = collection.path or _new_collection_path(workspace, collection.name)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(_dump_collection(collection), sort_keys=False))
     collection.path = path
@@ -81,6 +81,18 @@ def save_collection(collection: Collection, workspace: Path) -> Path:
 
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "collection"
+
+
+def _new_collection_path(workspace: Path, name: str) -> Path:
+    """First non-existing <slug>.yaml, <slug>-2.yaml, ... under collections/."""
+    slug = _slug(name)
+    directory = workspace / "collections"
+    path = directory / f"{slug}.yaml"
+    counter = 2
+    while path.exists():
+        path = directory / f"{slug}-{counter}.yaml"
+        counter += 1
+    return path
 
 
 def _kv_list(data) -> list[KV]:

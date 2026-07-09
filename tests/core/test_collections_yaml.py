@@ -57,6 +57,16 @@ def test_save_sets_and_reuses_path(workspace):
     assert len(list((workspace / "collections").glob("*.yaml"))) == 1
 
 
+def test_slug_collision_gets_distinct_files(workspace):
+    save_collection(Collection(name="My API"), workspace)
+    save_collection(Collection(name="my api"), workspace)
+    files = sorted(p.name for p in (workspace / "collections").glob("*.yaml"))
+    assert len(files) == 2
+    loaded, errors = load_collections(workspace)
+    assert errors == []
+    assert sorted(c.name for c in loaded) == ["My API", "my api"]
+
+
 def test_saved_yaml_uses_spec_shape(workspace):
     save_collection(make_collection(), workspace)
     data = yaml.safe_load((workspace / "collections" / "my-api.yaml").read_text())
