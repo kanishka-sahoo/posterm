@@ -12,6 +12,7 @@ from textual.widgets import Footer, Static
 
 from posterm.core.history import HistoryStore
 from posterm.core.models import Collection, Request
+from posterm.tui.widgets.request_editor import RequestEditor
 
 
 class PostermApp(App):
@@ -63,6 +64,6 @@ class PostermApp(App):
             with Vertical(id="sidebar"):
                 yield Static("collections", id="sidebar-placeholder")
             with Vertical(id="main"):
-                yield Static("request", id="request-placeholder")
+                yield RequestEditor()
                 yield Static("response", id="response-placeholder")
         yield Footer()
