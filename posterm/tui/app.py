@@ -54,6 +54,7 @@ class PostermApp(App):
         Binding("escape", "cancel_send", "Cancel", show=False),
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+s", "save_request", "Save"),
+        Binding("ctrl+e", "switch_env", "Env"),
     ]
 
     def __init__(
@@ -142,6 +143,25 @@ class PostermApp(App):
         if self.current_env is None:
             return {}
         return self.environments.get(self.current_env, {})
+
+    def _update_topbar(self) -> None:
+        env = self.current_env or "(none)"
+        self.query_one("#topbar", Static).update(f"posterm — env: {env}")
+
+    def action_switch_env(self) -> None:
+        self._switch_env_flow()
+
+    @work(group="env")
+    async def _switch_env_flow(self) -> None:
+        if not self.environments:
+            self.notify("No environments defined in environments.yaml", severity="warning")
+            return
+        choices = list(self.environments) + ["(none)"]
+        choice = await self.push_screen_wait(ChoiceScreen("Switch environment:", choices))
+        if choice is None:
+            return
+        self.current_env = None if choice == "(none)" else choice
+        self._update_topbar()
 
     def action_send(self) -> None:
         self._send_flow()
