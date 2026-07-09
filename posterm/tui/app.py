@@ -10,13 +10,15 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, Static
+from textual.widgets import Footer, Static, Tree
 
 from posterm.core.history import HistoryStore
 from posterm.core.http import PreparedRequest, RequestError, prepare, send
-from posterm.core.models import Collection, Request
+from posterm.core.models import Collection, Folder, Request
+from posterm.core.storage import load_collections, load_environments, save_collection
 from posterm.core.variables import UnresolvedVariableError
-from posterm.tui.screens import ConfirmScreen
+from posterm.tui.screens import ChoiceScreen, ConfirmScreen, TextPromptScreen
+from posterm.tui.widgets.collection_tree import CollectionTree
 from posterm.tui.widgets.request_editor import RequestEditor
 from posterm.tui.widgets.response_viewer import ResponseViewer
 
@@ -51,6 +53,7 @@ class PostermApp(App):
         Binding("ctrl+r", "send", "Send"),
         Binding("escape", "cancel_send", "Cancel", show=False),
         Binding("ctrl+q", "quit", "Quit"),
+        Binding("ctrl+s", "save_request", "Save"),
     ]
 
     def __init__(
@@ -73,11 +76,63 @@ class PostermApp(App):
         yield Static("posterm — env: (none)", id="topbar")
         with Horizontal(id="main-row"):
             with Vertical(id="sidebar"):
-                yield Static("collections", id="sidebar-placeholder")
+                yield CollectionTree()
             with Vertical(id="main"):
                 yield RequestEditor()
                 yield ResponseViewer()
         yield Footer()
+
+    def on_mount(self) -> None:
+        collections, errors = load_collections(self.workspace)
+        self.collections = collections
+        self.environments = load_environments(self.workspace)
+        self.query_one(CollectionTree).load(collections, errors)
+
+    async def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
+        if not isinstance(event.node.data, Request):
+            return
+        node = event.node
+        while node is not None and not isinstance(node.data, Collection):
+            node = node.parent
+        if node is None:
+            return
+        self._source = (node.data, event.node.data)
+        await self.query_one(RequestEditor).load_request(event.node.data)
+
+    def action_save_request(self) -> None:
+        self._save_request_flow()
+
+    @work(group="save")
+    async def _save_request_flow(self) -> None:
+        request = self.query_one(RequestEditor).get_request()
+        if self._source is not None:
+            collection, old = self._source
+            request.name = old.name
+            _replace_item(collection.items, old, request)
+            save_collection(collection, self.workspace)
+            self._source = (collection, request)
+        else:
+            choices = [c.name for c in self.collections] + ["(new collection)"]
+            choice = await self.push_screen_wait(ChoiceScreen("Save to collection:", choices))
+            if choice is None:
+                return
+            if choice == "(new collection)":
+                name = await self.push_screen_wait(TextPromptScreen("New collection name:"))
+                if not name:
+                    return
+                collection = Collection(name=name)
+                self.collections.append(collection)
+            else:
+                collection = next(c for c in self.collections if c.name == choice)
+            request_name = await self.push_screen_wait(TextPromptScreen("Request name:"))
+            if not request_name:
+                return
+            request.name = request_name
+            collection.items.append(request)
+            save_collection(collection, self.workspace)
+            self._source = (collection, request)
+        self.query_one(CollectionTree).load(self.collections, [])
+        self.notify("Saved")
 
     def _variables(self) -> dict[str, str]:
         if self.current_env is None:
@@ -118,3 +173,13 @@ class PostermApp(App):
             viewer.show_error(str(exc))
             return
         viewer.show_response(data)
+
+
+def _replace_item(items: list, old: Request, new: Request) -> bool:
+    for i, item in enumerate(items):
+        if item is old:
+            items[i] = new
+            return True
+        if isinstance(item, Folder) and _replace_item(item.items, old, new):
+            return True
+    return False
