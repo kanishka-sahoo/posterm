@@ -61,9 +61,12 @@ def prepare(
     def r(text: str) -> str:
         return resolve(text, variables)
 
-    coll_headers = collection.headers if collection else []
-    headers = [(r(kv.key), r(kv.value)) for kv in coll_headers if kv.enabled and kv.key]
-    headers += [(r(kv.key), r(kv.value)) for kv in request.headers if kv.enabled and kv.key]
+    coll_kvs = collection.headers if collection else []
+    coll_headers = [(r(kv.key), r(kv.value)) for kv in coll_kvs if kv.enabled and kv.key]
+    req_headers = [(r(kv.key), r(kv.value)) for kv in request.headers if kv.enabled and kv.key]
+    overridden = {k.lower() for k, _ in req_headers}
+    headers = [(k, v) for k, v in coll_headers if k.lower() not in overridden]
+    headers += req_headers
     params = [(r(kv.key), r(kv.value)) for kv in request.params if kv.enabled and kv.key]
 
     auth = request.auth if request.auth is not None else (collection.auth if collection else None)

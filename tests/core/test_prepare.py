@@ -56,6 +56,18 @@ def test_prepare_resolves_inherits_and_skips_disabled():
     assert prepared.timeout == 30.0
 
 
+def test_prepare_request_headers_override_collection_headers():
+    coll = Collection(
+        name="c",
+        headers=[KV("Accept", "application/json"), KV("X-Base", "1")],
+    )
+    req = Request(url="https://x", headers=[KV("accept", "text/plain")])
+    prepared = prepare(req, coll, {})
+    accepts = [(k, v) for k, v in prepared.headers if k.lower() == "accept"]
+    assert accepts == [("accept", "text/plain")]
+    assert ("X-Base", "1") in prepared.headers
+
+
 def test_prepare_request_auth_overrides_collection():
     coll = Collection(name="c", auth=Auth(type="bearer", token="coll"))
     req = Request(url="https://x", auth=Auth(type="none"))
