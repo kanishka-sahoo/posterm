@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json as _json
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -10,15 +11,16 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Footer, Static, Tree
+from textual.widgets import Footer, ListView, Static, Tree
 
-from posterm.core.history import HistoryStore
-from posterm.core.http import PreparedRequest, RequestError, prepare, send
-from posterm.core.models import Collection, Folder, Request
+from posterm.core.history import HistoryEntry, HistoryStore
+from posterm.core.http import PreparedRequest, RequestError, full_url, prepare, send
+from posterm.core.models import KV, Body, Collection, Folder, Request
 from posterm.core.storage import LoadError, load_collections, load_environments, save_collection
 from posterm.core.variables import UnresolvedVariableError
 from posterm.tui.screens import ChoiceScreen, ConfirmScreen, TextPromptScreen
 from posterm.tui.widgets.collection_tree import CollectionTree
+from posterm.tui.widgets.history_panel import HistoryPanel
 from posterm.tui.widgets.request_editor import RequestEditor
 from posterm.tui.widgets.response_viewer import ResponseViewer
 
@@ -79,17 +81,25 @@ class PostermApp(App):
         with Horizontal(id="main-row"):
             with Vertical(id="sidebar"):
                 yield CollectionTree()
+                yield HistoryPanel()
             with Vertical(id="main"):
                 yield RequestEditor()
                 yield ResponseViewer()
         yield Footer()
 
-    def on_mount(self) -> None:
+    async def on_mount(self) -> None:
         collections, errors = load_collections(self.workspace)
         self.collections = collections
         self._load_errors = errors
         self.environments = load_environments(self.workspace)
         self.query_one(CollectionTree).load(collections, errors)
+        if self._history is not None:
+            try:
+                entries = self._history.list(str(self.workspace))
+            except sqlite3.Error as exc:
+                self.notify(f"history unavailable: {exc}", severity="warning")
+            else:
+                await self.query_one(HistoryPanel).load(entries)
 
     async def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
         if not isinstance(event.node.data, Request):
@@ -197,6 +207,45 @@ class PostermApp(App):
             viewer.show_error(str(exc))
             return
         viewer.show_response(data)
+        self._record_history(prepared, data)
+
+    def _record_history(self, prepared: PreparedRequest, data) -> None:
+        if self._history is None:
+            return
+        entry = HistoryEntry(
+            workspace=str(self.workspace),
+            method=prepared.method,
+            url=full_url(prepared),
+            request_headers=prepared.headers,
+            request_body=(prepared.body or b"").decode("utf-8", "replace"),
+            status=data.status,
+            response_headers=data.headers,
+            response_body=data.body,
+            elapsed_ms=data.elapsed_ms,
+            size=data.size,
+        )
+        try:
+            self._history.add(entry)
+            [latest] = self._history.list(str(self.workspace), limit=1)
+        except sqlite3.Error as exc:
+            self.notify(f"history unavailable: {exc}", severity="warning")
+            return
+        self.query_one(HistoryPanel).prepend(latest)
+
+    async def on_list_view_selected(self, event: ListView.Selected) -> None:
+        item = event.item
+        if not hasattr(item, "entry"):
+            return
+        entry = item.entry
+        body = Body(type="raw", content=entry.request_body) if entry.request_body else Body()
+        request = Request(
+            method=entry.method,
+            url=entry.url,
+            headers=[KV(k, v) for k, v in entry.request_headers],
+            body=body,
+        )
+        self._source = None
+        await self.query_one(RequestEditor).load_request(request)
 
 
 def _replace_item(items: list, old: Request, new: Request) -> bool:
