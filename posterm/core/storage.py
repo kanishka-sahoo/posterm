@@ -35,7 +35,8 @@ def _ensure_gitignored(workspace: Path, secrets: Path) -> None:
         return
     gitignore = root / ".gitignore"
     rel = secrets.relative_to(root).as_posix()
-    existing = gitignore.read_text().splitlines() if gitignore.exists() else []
-    if rel not in existing:
+    content = gitignore.read_text() if gitignore.exists() else ""
+    if rel not in content.splitlines():
+        prefix = "\n" if content and not content.endswith("\n") else ""
         with gitignore.open("a") as f:
-            f.write(f"{rel}\n")
+            f.write(f"{prefix}{rel}\n")

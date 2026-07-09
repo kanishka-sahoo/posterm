@@ -34,6 +34,14 @@ def test_init_workspace_no_gitignore_outside_git_repo(tmp_path):
     assert not (tmp_path / ".gitignore").exists()
 
 
+def test_init_workspace_gitignore_without_trailing_newline(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".gitignore").write_text("node_modules\n*.log")
+    init_workspace(tmp_path / ".posterm")
+    lines = (tmp_path / ".gitignore").read_text().splitlines()
+    assert lines == ["node_modules", "*.log", ".posterm/secrets.yaml"]
+
+
 def test_init_workspace_idempotent(tmp_path):
     (tmp_path / ".git").mkdir()
     init_workspace(tmp_path / ".posterm")
