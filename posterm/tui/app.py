@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import json as _json
 from pathlib import Path
 
 import httpx
+from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, Static
 
 from posterm.core.history import HistoryStore
+from posterm.core.http import PreparedRequest, RequestError, prepare, send
 from posterm.core.models import Collection, Request
+from posterm.core.variables import UnresolvedVariableError
+from posterm.tui.screens import ConfirmScreen
 from posterm.tui.widgets.request_editor import RequestEditor
+from posterm.tui.widgets.response_viewer import ResponseViewer
 
 
 class PostermApp(App):
@@ -41,7 +47,11 @@ class PostermApp(App):
     .modal-buttons { height: 3; align-horizontal: right; }
     """
 
-    BINDINGS = [Binding("ctrl+q", "quit", "Quit")]
+    BINDINGS = [
+        Binding("ctrl+r", "send", "Send"),
+        Binding("escape", "cancel_send", "Cancel", show=False),
+        Binding("ctrl+q", "quit", "Quit"),
+    ]
 
     def __init__(
         self,
@@ -57,6 +67,7 @@ class PostermApp(App):
         self.environments: dict[str, dict[str, str]] = {}
         self.current_env: str | None = None
         self._source: tuple[Collection, Request] | None = None
+        self._last_prepared: PreparedRequest | None = None
 
     def compose(self) -> ComposeResult:
         yield Static("posterm — env: (none)", id="topbar")
@@ -65,5 +76,45 @@ class PostermApp(App):
                 yield Static("collections", id="sidebar-placeholder")
             with Vertical(id="main"):
                 yield RequestEditor()
-                yield Static("response", id="response-placeholder")
+                yield ResponseViewer()
         yield Footer()
+
+    def _variables(self) -> dict[str, str]:
+        if self.current_env is None:
+            return {}
+        return self.environments.get(self.current_env, {})
+
+    def action_send(self) -> None:
+        self._send_flow()
+
+    def action_cancel_send(self) -> None:
+        self.workers.cancel_group(self, "send")
+
+    @work(exclusive=True, group="send")
+    async def _send_flow(self) -> None:
+        editor = self.query_one(RequestEditor)
+        viewer = self.query_one(ResponseViewer)
+        request = editor.get_request()
+        if request.body.type == "json" and request.body.content.strip():
+            try:
+                _json.loads(request.body.content)
+            except ValueError:
+                ok = await self.push_screen_wait(
+                    ConfirmScreen("Body is not valid JSON. Send anyway?")
+                )
+                if not ok:
+                    return
+        collection = self._source[0] if self._source else None
+        try:
+            prepared = prepare(request, collection, self._variables())
+        except UnresolvedVariableError as exc:
+            viewer.show_error(str(exc))
+            return
+        self._last_prepared = prepared
+        viewer.show_sending()
+        try:
+            data = await send(prepared, transport=self._transport)
+        except RequestError as exc:
+            viewer.show_error(str(exc))
+            return
+        viewer.show_response(data)
