@@ -73,3 +73,15 @@ class ResponseViewer(Vertical):
         body.selection = Selection((row, col), (row, col + len(needle)))
         body.scroll_cursor_visible()
         return True
+
+    def reveal_search(self) -> None:
+        search = self.query_one("#response-search", Input)
+        search.remove_class("hidden")
+        search.focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id != "response-search":
+            return
+        if not self.find_next(event.value):
+            self.app.notify("not found", severity="warning")
+        event.input.focus()

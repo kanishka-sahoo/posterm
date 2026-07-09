@@ -13,6 +13,7 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.widgets import Footer, ListView, Static, Tree
 
+from posterm.core.curlgen import to_curl
 from posterm.core.history import HistoryEntry, HistoryStore
 from posterm.core.http import PreparedRequest, RequestError, full_url, prepare, send
 from posterm.core.models import KV, Body, Collection, Folder, Request
@@ -57,6 +58,9 @@ class PostermApp(App):
         Binding("ctrl+q", "quit", "Quit"),
         Binding("ctrl+s", "save_request", "Save"),
         Binding("ctrl+e", "switch_env", "Env"),
+        Binding("ctrl+u", "copy_curl", "Copy curl"),
+        Binding("ctrl+o", "save_body", "Save body"),
+        Binding("ctrl+f", "find", "Find"),
     ]
 
     def __init__(
@@ -172,6 +176,41 @@ class PostermApp(App):
             return
         self.current_env = None if choice == "(none)" else choice
         self._update_topbar()
+
+    def action_copy_curl(self) -> None:
+        request = self.query_one(RequestEditor).get_request()
+        collection = self._source[0] if self._source else None
+        try:
+            prepared = prepare(request, collection, self._variables())
+        except UnresolvedVariableError as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self.copy_to_clipboard(to_curl(prepared))
+        self.notify("curl command copied")
+
+    def action_save_body(self) -> None:
+        self._save_body_flow()
+
+    @work(group="save-body")
+    async def _save_body_flow(self) -> None:
+        viewer = self.query_one(ResponseViewer)
+        if not viewer.raw_body:
+            self.notify("no response body to save", severity="warning")
+            return
+        path_str = await self.push_screen_wait(
+            TextPromptScreen("Save response body to:", placeholder="/path/to/file")
+        )
+        if not path_str:
+            return
+        try:
+            Path(path_str).expanduser().write_bytes(viewer.raw_body)
+        except OSError as exc:
+            self.notify(f"save failed: {exc}", severity="error")
+            return
+        self.notify(f"saved to {path_str}")
+
+    def action_find(self) -> None:
+        self.query_one(ResponseViewer).reveal_search()
 
     def action_send(self) -> None:
         self._send_flow()
