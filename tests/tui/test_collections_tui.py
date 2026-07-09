@@ -54,6 +54,45 @@ async def test_save_new_request_creates_collection(workspace):
         assert coll.items[0].url == "https://api.test/ping"
 
 
+async def test_error_leaf_survives_save(workspace):
+    (workspace / "collections" / "bad.yaml").write_text("name: [unclosed\n")
+    app = PostermApp(workspace=workspace)
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.query_one("#url", Input).value = "https://api.test/ping"
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        await pilot.press("enter")  # ChoiceScreen: only option is "(new collection)"
+        await pilot.pause()
+        await pilot.press(*"smoke")
+        await pilot.press("enter")  # collection name
+        await pilot.pause()
+        await pilot.press(*"ping")
+        await pilot.press("enter")  # request name
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        tree = app.query_one(CollectionTree)
+        labels = [str(node.label) for node in tree.root.children]
+        assert any("bad.yaml" in label for label in labels)
+
+
+async def test_cancelled_save_leaves_no_ghost_collection(workspace):
+    app = PostermApp(workspace=workspace)
+    async with app.run_test(size=(120, 40)) as pilot:
+        app.query_one("#url", Input).value = "https://api.test/ping"
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        await pilot.press("enter")  # ChoiceScreen: only option is "(new collection)"
+        await pilot.pause()
+        await pilot.press(*"smoke")
+        await pilot.press("enter")  # collection name
+        await pilot.pause()
+        await pilot.press("escape")  # cancel the "Request name:" prompt
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app.collections == []
+        assert list((workspace / "collections").glob("*.yaml")) == []
+
+
 async def test_save_existing_request_updates_in_place(workspace):
     coll = Collection(name="api", items=[Request(name="ping", method="GET", url="https://old")])
     save_collection(coll, workspace)

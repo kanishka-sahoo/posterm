@@ -15,7 +15,7 @@ from textual.widgets import Footer, Static, Tree
 from posterm.core.history import HistoryStore
 from posterm.core.http import PreparedRequest, RequestError, prepare, send
 from posterm.core.models import Collection, Folder, Request
-from posterm.core.storage import load_collections, load_environments, save_collection
+from posterm.core.storage import LoadError, load_collections, load_environments, save_collection
 from posterm.core.variables import UnresolvedVariableError
 from posterm.tui.screens import ChoiceScreen, ConfirmScreen, TextPromptScreen
 from posterm.tui.widgets.collection_tree import CollectionTree
@@ -71,6 +71,7 @@ class PostermApp(App):
         self.current_env: str | None = None
         self._source: tuple[Collection, Request] | None = None
         self._last_prepared: PreparedRequest | None = None
+        self._load_errors: list[LoadError] = []
 
     def compose(self) -> ComposeResult:
         yield Static("posterm — env: (none)", id="topbar")
@@ -85,6 +86,7 @@ class PostermApp(App):
     def on_mount(self) -> None:
         collections, errors = load_collections(self.workspace)
         self.collections = collections
+        self._load_errors = errors
         self.environments = load_environments(self.workspace)
         self.query_one(CollectionTree).load(collections, errors)
 
@@ -116,22 +118,24 @@ class PostermApp(App):
             choice = await self.push_screen_wait(ChoiceScreen("Save to collection:", choices))
             if choice is None:
                 return
+            new_name: str | None = None
             if choice == "(new collection)":
-                name = await self.push_screen_wait(TextPromptScreen("New collection name:"))
-                if not name:
+                new_name = await self.push_screen_wait(TextPromptScreen("New collection name:"))
+                if not new_name:
                     return
-                collection = Collection(name=name)
-                self.collections.append(collection)
-            else:
-                collection = next(c for c in self.collections if c.name == choice)
             request_name = await self.push_screen_wait(TextPromptScreen("Request name:"))
             if not request_name:
                 return
+            if new_name is not None:
+                collection = Collection(name=new_name)
+                self.collections.append(collection)
+            else:
+                collection = next(c for c in self.collections if c.name == choice)
             request.name = request_name
             collection.items.append(request)
             save_collection(collection, self.workspace)
             self._source = (collection, request)
-        self.query_one(CollectionTree).load(self.collections, [])
+        self.query_one(CollectionTree).load(self.collections, self._load_errors)
         self.notify("Saved")
 
     def _variables(self) -> dict[str, str]:
