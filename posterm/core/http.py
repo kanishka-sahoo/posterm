@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import base64
-import time  # noqa: F401 — used by Task 7's send
+import time
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-import httpx  # noqa: F401 — used by Task 7's send
+import httpx
 
 from posterm.core.models import Auth, Collection, Request
 from posterm.core.variables import resolve
@@ -108,4 +108,43 @@ def prepare(
         body=body_bytes,
         timeout=request.timeout if request.timeout is not None else DEFAULT_TIMEOUT,
         verify_tls=request.verify_tls,
+    )
+
+
+def full_url(prepared: PreparedRequest) -> str:
+    if not prepared.params:
+        return prepared.url
+    sep = "&" if "?" in prepared.url else "?"
+    return f"{prepared.url}{sep}{urlencode(prepared.params)}"
+
+
+async def send(
+    prepared: PreparedRequest, transport: httpx.AsyncBaseTransport | None = None
+) -> ResponseData:
+    try:
+        async with httpx.AsyncClient(
+            transport=transport,
+            verify=prepared.verify_tls,
+            timeout=prepared.timeout,
+            follow_redirects=True,
+        ) as client:
+            start = time.perf_counter()
+            response = await client.request(
+                prepared.method,
+                prepared.url,
+                params=prepared.params or None,
+                headers=prepared.headers,
+                content=prepared.body,
+            )
+            body = await response.aread()
+            elapsed_ms = (time.perf_counter() - start) * 1000
+    except httpx.HTTPError as exc:
+        raise RequestError(f"{type(exc).__name__}: {exc}") from exc
+    return ResponseData(
+        status=response.status_code,
+        reason=response.reason_phrase,
+        headers=list(response.headers.items()),
+        body=body,
+        elapsed_ms=elapsed_ms,
+        size=len(body),
     )
