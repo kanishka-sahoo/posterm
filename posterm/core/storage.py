@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from posterm.core.models import KV, Auth, Body, Collection, Folder, Request
+from posterm.core.variables import merge_variables
 
 GLOBAL_WORKSPACE = Path.home() / ".config" / "posterm"
 
@@ -226,3 +227,19 @@ def _dump_collection(collection: Collection) -> dict:
         out["headers"] = _kv_dump(collection.headers)
     out["requests"] = _dump_items(collection.items)
     return out
+
+
+def _read_yaml_mapping(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text())
+    return data if isinstance(data, dict) else {}
+
+
+def load_environments(workspace: Path) -> dict[str, dict[str, str]]:
+    envs = _read_yaml_mapping(workspace / "environments.yaml")
+    secrets = _read_yaml_mapping(workspace / "secrets.yaml")
+    names = list(envs) + [n for n in secrets if n not in envs]
+    return {
+        str(name): merge_variables(envs.get(name) or {}, secrets.get(name) or {}) for name in names
+    }
