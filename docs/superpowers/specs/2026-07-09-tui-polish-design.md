@@ -43,21 +43,30 @@ Three usability gaps reported after first real use of the v1 TUI:
   events; if the wheel does nothing in a real terminal despite this, it is a
   terminal/tmux mouse-mode issue — README gets a one-line note.
 
-### 3. Panel resizing
+### 3. Panel resizing — resize mode
 
-App-level bindings, modeless, usable regardless of focus. All sizes are
-session-only; no persistence.
+Alt+arrow combos are not viable: this Textual version decodes terminal
+alt+arrow sequences (`ESC [1;3X`) as Escape followed by a plain arrow, so an
+`alt+left` binding never fires in a real terminal. Instead, a modal resize
+mode (chosen over direct ctrl-combos):
 
-| Key | Action | Clamp |
-| --- | --- | --- |
-| alt+left / alt+right | sidebar narrower / wider (step 2 cols) | 20–60 cols |
-| alt+up / alt+down | request-editor shorter / taller (step 5%) | 20–80% |
-| alt+shift+up / alt+shift+down | collections section shorter / taller (step 5%) | 20–80% |
+- `ctrl+b` toggles resize mode (`ctrl+b` is unbound in Input, TextArea, and
+  the app). Entering pushes a transparent `ResizeScreen(ModalScreen)` whose
+  bindings capture the keys below with zero conflicts; `escape` or `ctrl+b`
+  dismisses it.
+- While active, the topbar shows a `— RESIZE` suffix.
 
-- Implemented by mutating widget `styles` from app actions; the CSS defaults
-  stay as the initial values.
-- Bindings are `show=False` (not in the footer); README documents them in the
-  key table.
+| Key (in resize mode) | Action | Step | Clamp |
+| --- | --- | --- | --- |
+| left / right | sidebar narrower / wider | 2 cols | 20–60 cols |
+| up / down | request editor shorter / taller | 5% | 20–80% |
+| shift+up / shift+down | collections section shorter / taller | 5% | 20–80% |
+
+- Sizes live as app attributes (`_sidebar_width = 34`, `_editor_pct = 50`,
+  `_collections_pct = 60`, matching the CSS defaults) and are applied by
+  mutating widget `styles`; the underlying screen re-lays-out live beneath
+  the transparent modal. Session-only; no persistence.
+- README documents `ctrl+b` in the key table.
 
 ## Non-goals
 
@@ -76,5 +85,7 @@ Textual pilot tests, TDD:
   (scroll offset changes when moving below the fold).
 - Wheel: posting a `MouseScrollDown` event over the KV editor changes its
   scroll offset when content overflows.
-- Resizing: each binding changes the target widget's computed size in the
-  expected direction and respects its clamp.
+- Resizing: `ctrl+b` enters and leaves the mode (topbar suffix appears and
+  disappears); each arrow binding changes the target widget's size in the
+  expected direction and respects its clamp; keys are captured by the mode
+  (an arrow press in resize mode does not scroll or move focus beneath it).
